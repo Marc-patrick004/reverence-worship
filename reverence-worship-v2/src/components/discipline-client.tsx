@@ -247,6 +247,7 @@ export function DisciplineClient({
   const [attendanceTo, setAttendanceTo] = useState(attendanceEndDate);
   const [attendanceSessionFilter, setAttendanceSessionFilter] = useState("");
   const [attendanceMemberFilter, setAttendanceMemberFilter] = useState(initialMemberId ? String(initialMemberId) : "");
+  const [attendanceMemberSearch, setAttendanceMemberSearch] = useState(initialMember?.name ?? "");
   const [attendancePage, setAttendancePage] = useState(1);
   const [message, setMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ title: string; message: string } | null>(null);
@@ -339,20 +340,54 @@ export function DisciplineClient({
     setAttendanceTo(attendanceEndDate);
     setAttendanceSessionFilter("");
     setAttendanceMemberFilter("");
+    setAttendanceMemberSearch("");
     setAttendancePage(1);
   }
 
-  const filteredAttendance = attendanceRecords.filter((record) => {
-    const matchesFrom = !attendanceFrom || record.sessionDate >= attendanceFrom;
-    const matchesTo = !attendanceTo || record.sessionDate <= attendanceTo;
-    const matchesSession = !attendanceSessionFilter || record.sessionType === attendanceSessionFilter;
-    const matchesMember = !attendanceMemberFilter || record.userId === Number(attendanceMemberFilter);
-    return matchesFrom && matchesTo && matchesSession && matchesMember;
-  });
+  const selectedAttendanceMember = users.find((member) => String(member.id) === attendanceMemberFilter);
+  const memberQuery = attendanceMemberSearch.trim().toLowerCase();
+  const attendanceMemberMatches = !selectedAttendanceMember && memberQuery
+    ? users.filter((member) => member.name.toLowerCase().includes(memberQuery))
+    : [];
 
-  const sessionTypes = Array.from(new Set(attendanceRecords.map((record) => record.sessionType))).sort();
-  const attendanceSessions = Array.from(
-    filteredAttendance
+  function chooseAttendanceMember(member: AttendanceUser) {
+    setAttendanceMemberFilter(String(member.id));
+    setAttendanceMemberSearch(member.name);
+    setAttendancePage(1);
+  }
+
+  function updateAttendanceDateRange(nextFrom: string, nextTo: string) {
+    setAttendanceFrom(nextFrom);
+    setAttendanceTo(nextTo);
+    setAttendancePage(1);
+    if (!nextFrom || !nextTo || nextFrom > nextTo) return;
+    if (nextFrom < attendanceStartDate || nextTo > attendanceEndDate) {
+      const params = new URLSearchParams(window.location.search);
+      params.set("attendance_start_date", nextFrom);
+      params.set("attendance_end_date", nextTo);
+      router.replace(`/admin/discipline?${params.toString()}`, { scroll: false });
+    }
+  }
+
+  function matchesAttendanceRange(date: string, type: string) {
+    return (!attendanceFrom || date >= attendanceFrom)
+      && (!attendanceTo || date <= attendanceTo)
+      && (!attendanceSessionFilter || type === attendanceSessionFilter);
+  }
+
+  const recordsInAttendanceRange = attendanceRecords.filter((record) =>
+    matchesAttendanceRange(record.sessionDate, record.sessionType),
+  );
+  const filteredAttendance = selectedAttendanceMember
+    ? recordsInAttendanceRange.filter((record) => record.userId === selectedAttendanceMember.id)
+    : recordsInAttendanceRange;
+
+  const sessionTypes = [...new Set([
+    ...attendanceRecords.map((record) => record.sessionType),
+    ...attendanceSessionStates.map((session) => session.sessionType),
+  ])].sort();
+  const attendanceSessionMap =
+    recordsInAttendanceRange
       .reduce((map, record) => {
         const key = `${record.sessionDate}__${record.sessionType}`;
         const session = map.get(key) ?? {
@@ -365,19 +400,42 @@ export function DisciplineClient({
           absent: 0,
           excused: 0,
           total: 0,
+          memberStatus: "No record",
+          memberPunctuality: "",
+          memberCommunication: "",
           isCompleted: attendanceSessionStates.some((item) => item.sessionDate === record.sessionDate && item.sessionType === record.sessionType && item.isCompleted),
         };
-        const isPresent = ["present", "late"].includes(record.status.trim().toLowerCase());
+        map.set(key, session);
+        if (selectedAttendanceMember && record.userId !== selectedAttendanceMember.id) return map;
+        const status = record.status.trim().toLowerCase();
+        const isPresent = ["present", "late"].includes(status);
+        session.memberStatus = isPresent ? "Present" : status === "absent" ? "Absent" : status === "excused" ? "Excused" : record.status;
+        session.memberPunctuality = isPresent ? (record.onTime && status !== "late" ? "On time" : "Late") : "";
+        session.memberCommunication = record.communicated ? "Communicated" : "Not communicated";
         if (isPresent) session.present += 1;
         if (isPresent && !record.onTime) session.late += 1;
         if (record.status === "absent") session.absent += 1;
         if (record.status === "excused") session.excused += 1;
         session.total += 1;
-        map.set(key, session);
         return map;
-      }, new Map<string, { key: string; date: string; dateLabel: string; session: string; present: number; late: number; absent: number; excused: number; total: number; isCompleted: boolean }>())
-      .values(),
-  );
+      }, new Map<string, { key: string; date: string; dateLabel: string; session: string; present: number; late: number; absent: number; excused: number; total: number; memberStatus: string; memberPunctuality: string; memberCommunication: string; isCompleted: boolean }>());
+
+  if (selectedAttendanceMember) {
+    const formatter = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
+    for (const session of attendanceSessionStates) {
+      const key = `${session.sessionDate}__${session.sessionType}`;
+      if (!matchesAttendanceRange(session.sessionDate, session.sessionType) || attendanceSessionMap.has(key)) continue;
+      attendanceSessionMap.set(key, {
+        key, date: session.sessionDate, dateLabel: formatter.format(new Date(session.sessionDate)),
+        session: session.sessionType, present: 0, late: 0, absent: 0, excused: 0, total: 0,
+        memberStatus: "No record", memberPunctuality: "", memberCommunication: "", isCompleted: session.isCompleted,
+      });
+    }
+  }
+  const attendanceSessions = [...attendanceSessionMap.values()].sort((a, b) => b.date.localeCompare(a.date) || a.session.localeCompare(b.session));
+  function attendanceIndicators(session: (typeof attendanceSessions)[number]) {
+    return [session.memberStatus, session.memberPunctuality, session.memberCommunication].filter(Boolean);
+  }
   const attendancePageSize = 10;
   const attendancePageCount = Math.max(1, Math.ceil(attendanceSessions.length / attendancePageSize));
   const currentAttendancePage = Math.min(attendancePage, attendancePageCount);
@@ -395,6 +453,15 @@ export function DisciplineClient({
   const absentAvg = attendanceTotal ? Math.round((absentCount / attendanceTotal) * 100) : 0;
 
   function exportFilteredAttendanceCsv() {
+    if (selectedAttendanceMember && attendanceSessions.length) {
+      const rows = attendanceSessions.map((session) => [
+        selectedAttendanceMember.name, session.date, session.session,
+        session.memberStatus, session.memberPunctuality, session.memberCommunication,
+      ]);
+      downloadAttendanceCsv(["Member", "Date", "Session", "Status", "Punctuality", "Communication"], rows);
+      return;
+    }
+
     if (filteredAttendance.length === 0) {
       setNotice({ title: "Attendance Export", message: "No attendance records match the selected filters." });
       return;
@@ -452,6 +519,10 @@ export function DisciplineClient({
       `${communicatedPercent}%`,
       `${average}%`,
     ]);
+    downloadAttendanceCsv(headers, rows);
+  }
+
+  function downloadAttendanceCsv(headers: string[], rows: (string | number)[][]) {
     const csvCell = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
     const csv = `\uFEFF${[headers, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -1464,11 +1535,11 @@ export function DisciplineClient({
               <div className="grid grid-cols-2 items-end gap-2 sm:gap-3 lg:grid-cols-6">
                 <div>
                   <label className="mb-1 block text-xs text-gray-600">From</label>
-                  <input value={attendanceFrom} onChange={(event) => { setAttendanceFrom(event.target.value); setAttendancePage(1); }} type="date" className="h-9 w-full rounded-lg border border-gray-300 px-2 text-xs sm:h-auto sm:px-3 sm:py-2 sm:text-sm" />
+                  <input value={attendanceFrom} onChange={(event) => { updateAttendanceDateRange(event.target.value, attendanceTo); }} type="date" className="h-9 w-full rounded-lg border border-gray-300 px-2 text-xs sm:h-auto sm:px-3 sm:py-2 sm:text-sm" />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs text-gray-600">To</label>
-                  <input value={attendanceTo} onChange={(event) => { setAttendanceTo(event.target.value); setAttendancePage(1); }} type="date" className="h-9 w-full rounded-lg border border-gray-300 px-2 text-xs sm:h-auto sm:px-3 sm:py-2 sm:text-sm" />
+                  <input value={attendanceTo} onChange={(event) => { updateAttendanceDateRange(attendanceFrom, event.target.value); }} type="date" className="h-9 w-full rounded-lg border border-gray-300 px-2 text-xs sm:h-auto sm:px-3 sm:py-2 sm:text-sm" />
                 </div>
                 <div className="col-span-2 lg:col-span-1">
                   <label className="mb-1 block text-xs text-gray-600">Session</label>
@@ -1479,12 +1550,31 @@ export function DisciplineClient({
                     ))}
                   </select>
                 </div>
-                <div className="col-span-2 lg:col-span-1">
-                  <label className="mb-1 block text-xs text-gray-600">Member</label>
-                  <select value={attendanceMemberFilter} onChange={(event) => { setAttendanceMemberFilter(event.target.value); setAttendancePage(1); }} className="h-9 w-full rounded-lg border border-gray-300 bg-white px-2 text-xs sm:h-auto sm:px-3 sm:py-2 sm:text-sm">
-                    <option value="">All Members</option>
-                    {users.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
-                  </select>
+                <div className="relative col-span-2 lg:col-span-1">
+                  <label htmlFor="attendance-member-search" className="mb-1 block text-xs text-gray-600">Member</label>
+                  <input
+                    id="attendance-member-search"
+                    type="search"
+                    value={attendanceMemberSearch}
+                    placeholder="Search by name"
+                    autoComplete="off"
+                    onChange={(event) => { setAttendanceMemberSearch(event.target.value); setAttendanceMemberFilter(""); setAttendancePage(1); }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && attendanceMemberMatches.length === 1) chooseAttendanceMember(attendanceMemberMatches[0]);
+                      if (event.key === "Escape") setAttendanceMemberSearch(selectedAttendanceMember?.name ?? "");
+                    }}
+                    className="h-9 w-full rounded-lg border border-gray-300 bg-white px-2 text-xs sm:h-auto sm:px-3 sm:py-2 sm:text-sm"
+                  />
+                  {!selectedAttendanceMember && memberQuery && (
+                    <div className="absolute z-10 mt-1 max-h-56 w-64 max-w-full overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg">
+                      {attendanceMemberMatches.length ? attendanceMemberMatches.map((member) => (
+                        <button key={member.id} type="button" onClick={() => chooseAttendanceMember(member)}
+                          className="block w-full px-3 py-2 text-left text-sm hover:bg-sky-50 focus:bg-sky-50">
+                          {member.name}
+                        </button>
+                      )) : <p className="px-3 py-2 text-sm text-slate-500">No matching members</p>}
+                    </div>
+                  )}
                 </div>
                 <button type="button" onClick={resetAttendanceFilters} className="h-9 w-full rounded-lg bg-slate-100 px-3 text-xs text-slate-700 transition hover:bg-slate-200 sm:h-auto sm:px-4 sm:py-2 sm:text-sm">
                   Reset
@@ -1501,10 +1591,14 @@ export function DisciplineClient({
                     <tr>
                       <th className="px-5 py-3 text-left text-xs font-semibold uppercase text-slate-500">Date</th>
                       <th className="px-5 py-3 text-left text-xs font-semibold uppercase text-slate-500">Session</th>
+                      {selectedAttendanceMember ? (
+                        <th className="px-5 py-3 text-center text-xs font-semibold uppercase text-slate-500">Status</th>
+                      ) : <>
                       <th className="px-5 py-3 text-center text-xs font-semibold uppercase text-slate-500">Present</th>
                       <th className="px-5 py-3 text-center text-xs font-semibold uppercase text-slate-500">Absent</th>
                       <th className="px-5 py-3 text-center text-xs font-semibold uppercase text-slate-500">Rate</th>
                       <th className="px-5 py-3 text-center text-xs font-semibold uppercase text-slate-500">Actions</th>
+                      </>}
                     </tr>
                   </thead>
                   <tbody>
@@ -1519,6 +1613,11 @@ export function DisciplineClient({
                           <td className="px-5 py-3 text-sm font-medium text-slate-800">
                             {session.session}
                           </td>
+                          {selectedAttendanceMember ? (
+                            <td className="px-5 py-3 text-center text-sm font-medium text-slate-700">
+                              <AttendanceStatusBadges indicators={attendanceIndicators(session)} className="justify-center" />
+                            </td>
+                          ) : <>
                           <td className="px-5 py-3 text-center text-sm font-semibold text-emerald-600">{present}</td>
                           <td className="px-5 py-3 text-center text-sm text-rose-500">{absent}</td>
                           <td className={`px-5 py-3 text-center text-sm font-semibold ${rateColor}`}>{rate}%</td>
@@ -1530,11 +1629,12 @@ export function DisciplineClient({
                               </button>
                             </div>
                           </td>
+                          </>}
                         </tr>
                       );
                     }) : (
                       <tr>
-                        <td colSpan={6} className="py-12 text-center text-gray-400">No attendance records found</td>
+                        <td colSpan={selectedAttendanceMember ? 3 : 6} className="py-12 text-center text-gray-400">No attendance records found</td>
                       </tr>
                     )}
                   </tbody>
@@ -1551,20 +1651,26 @@ export function DisciplineClient({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="truncate text-sm font-semibold text-slate-900">{session.session}</p>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          {!selectedAttendanceMember && <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                             <p className="text-xs text-slate-500">{session.dateLabel}</p>
-                          </div>
+                          </div>}
                         </div>
-                        <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-1 text-sm font-bold text-emerald-600">{rate}%</span>
+                        {!selectedAttendanceMember && <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-1 text-sm font-bold text-emerald-600">{rate}%</span>}
                       </div>
-                      <div className="mt-1.5 grid grid-cols-2 gap-1.5 text-[11px]">
+                      {selectedAttendanceMember && (
+                        <div className="mt-1 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+                          <p className="shrink-0 text-[11px] text-slate-500">{session.dateLabel}</p>
+                          <AttendanceStatusBadges indicators={attendanceIndicators(session)} compact />
+                        </div>
+                      )}
+                      {!selectedAttendanceMember && <div className="mt-1.5 grid grid-cols-2 gap-1.5 text-[11px]">
                         <div className="rounded-md bg-emerald-50 px-2 py-1 text-emerald-700"><span className="mr-1">Present</span><strong>{present}</strong></div>
                         <div className="rounded-md bg-rose-50 px-2 py-1 text-rose-700"><span className="mr-1">Absent</span><strong>{absent}</strong></div>
-                      </div>
-                      <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                      </div>}
+                      {!selectedAttendanceMember && <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                         <button type="button" onClick={() => openAttendanceSession(session.date, session.session)} className="rounded-md bg-blue-600 px-2 py-1 text-xs font-medium text-white">View</button>
                         <button type="button" onClick={() => removeAttendanceSession(session.date, session.session)} className="rounded-md border border-red-100 bg-red-50 px-2 py-1 text-xs font-medium text-red-700">Delete</button>
-                      </div>
+                      </div>}
                     </div>
                   );
                 }) : <div className="rounded-xl border border-dashed border-gray-200 bg-white p-8 text-center text-gray-500">No attendance records found</div>}
@@ -3145,6 +3251,28 @@ function ActionSummaryCard({ label, value, tone }: { label: string; value: numbe
           <ClipboardList className="size-5" />
         </div>
       </div>
+    </div>
+  );
+}
+
+const attendanceStatusColors: Record<string, string> = {
+  Present: "bg-emerald-100 text-emerald-800",
+  Absent: "bg-red-50 text-red-600 ring-1 ring-inset ring-red-100",
+  Excused: "bg-violet-100 text-violet-800",
+  "On time": "bg-teal-100 text-teal-800",
+  Late: "bg-orange-100 text-orange-900",
+  Communicated: "bg-sky-100 text-sky-800",
+  "Not communicated": "bg-rose-100 text-rose-800",
+};
+
+function AttendanceStatusBadges({ indicators, className = "", compact = false }: { indicators: string[]; className?: string; compact?: boolean }) {
+  return (
+    <div className={`flex ${compact ? "shrink-0 gap-1" : "flex-wrap gap-1.5"} ${className}`}>
+      {indicators.map((indicator) => (
+        <span key={indicator} className={`rounded-full font-medium ${compact ? "px-1.5 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs"} ${attendanceStatusColors[indicator] ?? "bg-slate-100 text-slate-700"}`}>
+          {indicator}
+        </span>
+      ))}
     </div>
   );
 }

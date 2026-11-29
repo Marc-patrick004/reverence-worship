@@ -4,7 +4,7 @@ export type MembershipType = typeof MEMBERSHIP_TYPES[number];
 
 const membershipLabels: Record<MembershipType, string> = {
   permanent: "Permanent",
-  temporary: "Non-Permanent",
+  temporary: "Non-permanent",
   partner: "Partner",
 };
 

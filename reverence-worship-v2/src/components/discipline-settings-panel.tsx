@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { membershipTypeLabel } from "@/lib/membership-types";
 
 const modules = [
   { field: "includeInAttendance", label: "Attendance" },
@@ -168,7 +169,9 @@ export function DisciplineSettingsPanel() {
                           disabled={saving}
                           onChange={(event) => toggleFilter(field, value, event.target.checked)}
                         />
-                        {value ? value[0].toUpperCase() + value.slice(1).replaceAll("_", " ") : "Not specified"}
+                        {field === "membershipType"
+                          ? membershipTypeLabel(value)
+                          : value ? value[0].toUpperCase() + value.slice(1).replaceAll("_", " ") : "Not specified"}
                       </label>
                     ))}
                   </div>
