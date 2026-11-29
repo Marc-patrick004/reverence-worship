@@ -1,5 +1,7 @@
 "use client";
 
+import { DisciplineSettingsPanel } from "@/components/discipline-settings-panel";
+
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { addCalendarDays, kigaliDateKey } from "@/lib/calendar-date";
@@ -91,6 +93,9 @@ type AttendanceUser = {
   email: string;
   phone: string | null;
   joinedDate: string;
+  includeInAttendance?: boolean;
+  includeInDiscipline?: boolean;
+  allowPermissionRequests?: boolean;
 };
 
 type AttendanceDraft = {
@@ -144,6 +149,7 @@ type DisciplineRecord = {
 };
 
 type DisciplineSessionState = {
+  attendanceSessionType: string | null;
   sessionDate: string;
   title: string;
   isCompleted: boolean;
@@ -284,6 +290,7 @@ export function DisciplineClient({
   const [disciplineSessionReadOnly, setDisciplineSessionReadOnly] = useState(false);
   const [disciplineDate, setDisciplineDate] = useState(() => kigaliDateKey());
   const [disciplineTitle, setDisciplineTitle] = useState("");
+  const [disciplineAttendanceType, setDisciplineAttendanceType] = useState("");
   const [disciplineSearch, setDisciplineSearch] = useState(initialMember?.name ?? "");
   const [disciplineDrafts, setDisciplineDrafts] = useState<DisciplineDraft[]>([]);
   const [actionPlanModal, setActionPlanModal] = useState(false);
@@ -488,7 +495,7 @@ export function DisciplineClient({
   }
 
   const eligibleAttendanceUsers = users.filter((user) =>
-    user.joinedDate <= sessionDate && (!sessionImported || attendanceDrafts.some((draft) => draft.userId === user.id)),
+    user.joinedDate <= sessionDate && (sessionImported ? attendanceDrafts.some((draft) => draft.userId === user.id) : user.includeInAttendance),
   );
   const filteredSessionUsers = eligibleAttendanceUsers.filter((user) => {
     const query = sessionUserSearch.trim().toLowerCase();
@@ -583,24 +590,20 @@ export function DisciplineClient({
     }
   }
 
-  function openAttendanceSession(date = kigaliDateKey(), type = "") {
-    if (!date || !type.trim()) {
+  function openAttendanceSession(date = kigaliDateKey(), name = "") {
+    const type = name.trim();
+    if (!date || !type) {
       setNotice({ title: "Notice", message: "Please enter session date and name" });
       return;
     }
     const exactSession = attendanceSessionStates.find((item) => item.sessionDate === date && item.sessionType === type);
-    const sessionOnDate = attendanceSessionStates.find((item) => item.sessionDate === date);
-    if (!exactSession && sessionOnDate) {
-      setNotice({ title: "Attendance Already Exists", message: `Only one attendance session is allowed per day. Reopen "${sessionOnDate.sessionType}" for this date.` });
-      return;
-    }
     const completed = Boolean(exactSession?.isCompleted);
     const existing = attendanceRecords.filter((record) => record.sessionDate === date && record.sessionType === type);
     const pendingPermissionsForDate = permissions.filter((permission) => permission.status === "pending" && permission.startDateValue <= date && permission.endDateValue >= date);
     const usesStoredRoster = Boolean(exactSession?.isImported) || existing.length > 0;
     const sessionUsers = usesStoredRoster
       ? users.filter((user) => existing.some((record) => record.userId === user.id))
-      : users.filter((user) => user.joinedDate <= date);
+      : users.filter((user) => user.includeInAttendance && user.joinedDate <= date);
     setSessionDate(date);
     setSessionType(type);
     setSessionReadOnly(completed);
@@ -758,7 +761,7 @@ export function DisciplineClient({
   );
   const filteredPermissionUsers = users.filter((user) => {
     const normalized = permissionUserSearch.trim().toLowerCase();
-    if (normalized.length < 2) return false;
+    if (!user.allowPermissionRequests || normalized.length < 2) return false;
     return user.name.toLowerCase().includes(normalized);
   });
 
@@ -926,6 +929,7 @@ export function DisciplineClient({
           date: record.createdAtValue,
           dateLabel: record.createdAt,
           title: record.title,
+          attendanceSessionType: storedSession?.attendanceSessionType ?? null,
           isCompleted: storedSession?.isCompleted ?? false,
           good: 0,
           bad: 0,
@@ -936,7 +940,7 @@ export function DisciplineClient({
         session.records.push(record);
         map.set(key, session);
         return map;
-      }, new Map<string, { key: string; date: string; dateLabel: string; title: string; isCompleted: boolean; good: number; bad: number; records: DisciplineRecord[] }>())
+      }, new Map<string, { key: string; date: string; dateLabel: string; title: string; attendanceSessionType: string | null; isCompleted: boolean; good: number; bad: number; records: DisciplineRecord[] }>())
       .values(),
   );
   const disciplinePageSize = 10;
@@ -1009,21 +1013,22 @@ export function DisciplineClient({
     URL.revokeObjectURL(url);
   }
 
-  function disciplineAttendanceSessionForDate(date: string) {
-    return attendanceSessionStates
-      .filter((session) => session.sessionDate === date && session.isCompleted)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  function completedAttendanceForDate(date: string) {
+    return attendanceSessionStates.filter((session) => session.sessionDate === date && session.isCompleted);
   }
 
-  function disciplineDraftsForDate(date: string, title: string) {
-    const attendanceSession = disciplineAttendanceSessionForDate(date);
+  const disciplineAttendanceOptions = completedAttendanceForDate(disciplineDate);
+
+  function disciplineDraftsForDate(date: string, title: string, attendanceType: string) {
     const presentUserIds = new Set(
       attendanceRecords
-        .filter((record) => record.sessionDate === date && record.sessionType === attendanceSession?.sessionType && ["present", "late"].includes(record.status.trim().toLowerCase()))
+        .filter((record) => record.sessionDate === date && record.sessionType === attendanceType && ["present", "late"].includes(record.status.trim().toLowerCase()))
         .map((record) => record.userId),
     );
     const existing = disciplineRecords.filter((record) => record.createdAtValue === date && record.title === title);
-    return users.filter((user) => presentUserIds.has(user.id)).map((user) => {
+    const existingUserIds = new Set(existing.map((record) => record.userId));
+    const completed = disciplineSessionStates.some((session) => session.sessionDate === date && session.title === title && session.isCompleted);
+    return users.filter((user) => completed || !attendanceType ? existingUserIds.has(user.id) : presentUserIds.has(user.id) && (user.includeInDiscipline || existingUserIds.has(user.id))).map((user) => {
       const record = existing.find((item) => item.userId === user.id);
       const isGood = !record || record.type === "positive";
       return {
@@ -1043,20 +1048,31 @@ export function DisciplineClient({
   });
 
   function openDisciplineSession(date = kigaliDateKey(), title = "") {
-    if (!disciplineAttendanceSessionForDate(date)) {
-      setNotice({ title: "Attendance Required", message: "Complete the Attendance session for this date before recording Discipline." });
-      return;
-    }
-    const sessionTitle = title || `Discipline Session - ${date}`;
+    const options = completedAttendanceForDate(date);
     const storedSession = disciplineSessionStates.find(
-      (session) => session.sessionDate === date && session.title === sessionTitle,
+      (session) => session.sessionDate === date && session.title === title,
     );
+    const attendanceType = storedSession?.attendanceSessionType
+      ?? (!storedSession?.isCompleted && options.length === 1 ? options[0].sessionType : "");
+    const sessionTitle = title || (attendanceType ? `Discipline - ${attendanceType}` : "");
     setDisciplineDate(date);
     setDisciplineTitle(sessionTitle);
+    setDisciplineAttendanceType(attendanceType);
     setDisciplineSessionReadOnly(Boolean(storedSession?.isCompleted));
     setDisciplineSearch("");
-    setDisciplineDrafts(disciplineDraftsForDate(date, sessionTitle));
+    setDisciplineDrafts(disciplineDraftsForDate(date, sessionTitle, attendanceType));
     setDisciplineModal(true);
+  }
+
+  function changeDisciplineAttendance(date: string, attendanceType: string) {
+    const previousDefault = disciplineAttendanceType ? `Discipline - ${disciplineAttendanceType}` : "";
+    const title = disciplineTitle === previousDefault
+      ? (attendanceType ? `Discipline - ${attendanceType}` : "")
+      : disciplineTitle;
+    setDisciplineDate(date);
+    setDisciplineTitle(title);
+    setDisciplineAttendanceType(attendanceType);
+    setDisciplineDrafts(disciplineDraftsForDate(date, title, attendanceType));
   }
 
   function updateDisciplineDraft(userId: number, patch: Partial<DisciplineDraft>) {
@@ -1089,10 +1105,15 @@ export function DisciplineClient({
       setNotice({ title: "Notice", message: "Please select a date" });
       return;
     }
+    if (!disciplineAttendanceType) {
+      setNotice({ title: "Attendance Required", message: "Select a completed attendance session." });
+      return;
+    }
     setIsSaving(true);
     const formData = new FormData();
     formData.set("sessionDate", disciplineDate);
     formData.set("title", disciplineTitle.trim());
+    formData.set("attendanceSessionType", disciplineAttendanceType);
     formData.set("recordsJson", JSON.stringify(disciplineDrafts));
     try {
       const result = await (complete ? completeDisciplineSession(formData) : saveDisciplineSession(formData));
@@ -1104,9 +1125,10 @@ export function DisciplineClient({
         setNotice({ title: complete ? "Discipline Session Not Completed" : "Discipline Records Not Saved", message: result.message });
       }
     } catch (error) {
+      console.error("Discipline session request failed", error);
       setNotice({
         title: complete ? "Discipline Session Not Completed" : "Discipline Records Not Saved",
-        message: error instanceof Error ? error.message : `The discipline session could not be ${complete ? "completed" : "saved"}. Please retry.`,
+        message: "The server could not save this discipline session. Please try again.",
       });
     } finally {
       setIsSaving(false);
@@ -1581,10 +1603,10 @@ export function DisciplineClient({
             <div className="space-y-4 sm:space-y-6">
               <div className="flex items-center justify-between gap-3 md:items-end">
                 <h3 className="text-xl font-bold tracking-tight text-gray-900 md:text-3xl">{canManage ? "Permission Management" : "My Permission Requests"}</h3>
-                <button onClick={() => openPermissionModal()} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-2 text-xs font-medium text-white shadow-md shadow-blue-200 transition hover:from-blue-700 hover:to-indigo-700 sm:gap-2 sm:rounded-xl sm:px-4 sm:py-2.5 sm:text-sm">
+                {(canManage || users[0]?.allowPermissionRequests) && <button onClick={() => openPermissionModal()} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-2 text-xs font-medium text-white shadow-md shadow-blue-200 transition hover:from-blue-700 hover:to-indigo-700 sm:gap-2 sm:rounded-xl sm:px-4 sm:py-2.5 sm:text-sm">
                   <Plus className="size-4" />
                   New Request
-                </button>
+                </button>}
               </div>
 
               <div className="grid grid-cols-2 gap-2 sm:gap-4 md:grid-cols-4">
@@ -1847,7 +1869,10 @@ export function DisciplineClient({
                         return (
                           <tr key={session.key} className="border-b hover:bg-gray-50">
                             <td className="px-6 py-3 text-sm text-gray-600">{session.dateLabel}</td>
-                            <td className="px-6 py-3 text-sm font-semibold text-gray-900">{session.title}</td>
+                            <td className="px-6 py-3 text-sm font-semibold text-gray-900">
+                              {session.title}
+                              {session.attendanceSessionType && <div className="text-xs font-normal text-gray-600">Attendance · {session.attendanceSessionType}</div>}
+                            </td>
                             <td className="px-6 py-3 text-center">
                               <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ${
                                 session.isCompleted ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
@@ -1891,6 +1916,7 @@ export function DisciplineClient({
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="font-semibold text-slate-900">{session.title}</p>
+                          {session.attendanceSessionType && <p className="text-xs text-gray-600">Attendance · {session.attendanceSessionType}</p>}
                           <p className="text-sm text-slate-500">{session.dateLabel}</p>
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-1">
@@ -1953,6 +1979,8 @@ export function DisciplineClient({
               actionPlans={actionPlans}
               canManage={canManageActionPlans}
             />
+          ) : activeTab === "settings" && canManage ? (
+            <DisciplineSettingsPanel />
           ) : activeTab === "__legacy-action-plans" ? (
             <div className="space-y-3 sm:space-y-4">
               <div className="flex items-center justify-between gap-3">
@@ -2889,13 +2917,34 @@ export function DisciplineClient({
               <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700">Session Date *</label>
-                  <input value={disciplineDate} disabled={disciplineSessionReadOnly} onChange={(event) => { const date = event.target.value; setDisciplineDate(date); setDisciplineDrafts(disciplineDraftsForDate(date, disciplineTitle)); }} type="date" className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-blue-500 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500" />
+                  <input value={disciplineDate} disabled={disciplineSessionReadOnly} onChange={(event) => { const date = event.target.value; const options = completedAttendanceForDate(date); changeDisciplineAttendance(date, options.length === 1 ? options[0].sessionType : ""); }} type="date" className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-blue-500 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500" />
                 </div>
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700">Session Title *</label>
                   <input value={disciplineTitle} disabled={disciplineSessionReadOnly} onChange={(event) => setDisciplineTitle(event.target.value)} placeholder="e.g., Sunday Service, Bible Study" className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-blue-500 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500" />
                 </div>
               </div>
+
+              <label className="mb-4 block text-sm font-medium text-gray-700">
+                Attendance Session *
+                <select
+                  value={disciplineAttendanceType}
+                  disabled={disciplineSessionReadOnly || isSaving || disciplineAttendanceOptions.length === 0}
+                  onChange={(event) => changeDisciplineAttendance(disciplineDate, event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-blue-500 focus:ring-blue-500 disabled:bg-gray-100"
+                >
+                  <option value="">{disciplineSessionReadOnly ? "Attendance session not recorded" : "Select a completed attendance session"}</option>
+                  {disciplineAttendanceType && !disciplineAttendanceOptions.some((session) => session.sessionType === disciplineAttendanceType) && (
+                    <option value={disciplineAttendanceType} disabled>{disciplineAttendanceType} (unavailable)</option>
+                  )}
+                  {disciplineAttendanceOptions.map((session) => (
+                    <option key={session.sessionType} value={session.sessionType}>{session.sessionType}</option>
+                  ))}
+                </select>
+                {!disciplineSessionReadOnly && disciplineAttendanceOptions.length === 0 && (
+                  <span className="mt-1 block text-xs text-gray-600">No completed attendance sessions on this date.</span>
+                )}
+              </label>
 
               <div className="overflow-hidden rounded-lg border">
                 <div className="border-b bg-gray-50 px-3 py-2">
@@ -2977,11 +3026,11 @@ export function DisciplineClient({
               <button type="button" onClick={() => setDisciplineModal(false)} className="rounded-lg border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-100">{disciplineSessionReadOnly ? "Close" : "Cancel"}</button>
               {!disciplineSessionReadOnly && (
                 <>
-                  <button type="button" disabled={isSaving} onClick={() => submitDisciplineSession(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
+                  <button type="button" disabled={isSaving || !disciplineAttendanceOptions.some((session) => session.sessionType === disciplineAttendanceType)} onClick={() => submitDisciplineSession(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
                     <CheckCircle2 className="size-4" />
                     {isSaving ? "Saving..." : "Complete Session"}
                   </button>
-                  <button type="button" disabled={isSaving} onClick={() => submitDisciplineSession(false)} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 disabled:opacity-60">
+                  <button type="button" disabled={isSaving || !disciplineAttendanceOptions.some((session) => session.sessionType === disciplineAttendanceType)} onClick={() => submitDisciplineSession(false)} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 disabled:opacity-60">
                     <Save className="size-4" />
                     {isSaving ? "Saving..." : "Save Records"}
                   </button>

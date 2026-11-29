@@ -120,7 +120,7 @@ export default async function DisciplinePage({
         recentPermissions={[]}
         attendanceRecords={[]}
         attendanceSessionStates={[]}
-        users={[{ id: user.id, name: user.name, email: user.email, phone: user.phone, joinedDate: dateValue(user.createdAt) }]}
+        users={[{ id: user.id, name: user.name, email: user.email, phone: user.phone, joinedDate: dateValue(user.createdAt), allowPermissionRequests: user.allowPermissionRequests ?? user.status === "active" }]}
         permissions={ownPermissions.map((permission) => ({
           id: permission.id,
           userId: permission.userId,
@@ -151,7 +151,7 @@ export default async function DisciplinePage({
     recentAttendanceSessions,
     recentPermissions,
     attendanceRecords,
-    activeUsers,
+    rosterUsers,
     permissionList,
     disciplineRecords,
     attendanceSessionStates,
@@ -237,7 +237,10 @@ export default async function DisciplinePage({
     safeRead(
       prisma.attendanceRecord.findMany({
         where: {
-          sessionDate: { gte: attendanceStartDate, lte: attendanceEndDate },
+          OR: [
+            { sessionDate: { gte: attendanceStartDate, lte: attendanceEndDate } },
+            { sessionDate: { gte: startCalendarDate, lte: endCalendarDate } },
+          ],
         },
         orderBy: [{ sessionDate: "desc" }, { sessionType: "asc" }, { user: { name: "asc" } }],
         include: {
@@ -249,11 +252,10 @@ export default async function DisciplinePage({
     safeRead(
       prisma.user.findMany({
         where: {
-          status: "active",
           ...excludeSuperAdminUserWhere(),
         },
         orderBy: { name: "asc" },
-        select: { id: true, name: true, email: true, phone: true, createdAt: true },
+        select: { id: true, name: true, email: true, phone: true, createdAt: true, status: true, includeInAttendance: true, includeInDiscipline: true, allowPermissionRequests: true },
       }),
       [],
     ),
@@ -281,7 +283,10 @@ export default async function DisciplinePage({
     ),
     safeRead(
       prisma.attendanceSession.findMany({
-        where: { sessionDate: { gte: attendanceStartDate, lte: attendanceEndDate } },
+        where: { OR: [
+            { sessionDate: { gte: attendanceStartDate, lte: attendanceEndDate } },
+            { sessionDate: { gte: startCalendarDate, lte: endCalendarDate } },
+          ] },
         orderBy: [{ sessionDate: "desc" }, { sessionType: "asc" }],
       }),
       [],
@@ -323,7 +328,7 @@ export default async function DisciplinePage({
   return (
     <DisciplineClient
       key={`${params.tab ?? "overview"}:${params.status ?? "all"}:${params.member ?? "all"}`}
-      initialTab={["overview", "attendance", "permission", "discipline-records", "action-plans"].includes(params.tab ?? "") ? params.tab! : "overview"}
+      initialTab={["overview", "attendance", "permission", "discipline-records", "action-plans", "settings"].includes(params.tab ?? "") ? params.tab! : "overview"}
       initialPermissionStatus={["pending", "approved", "rejected"].includes(params.status ?? "") ? params.status! : "all"}
       initialMemberId={Number(params.member) || null}
       canManage
@@ -384,17 +389,21 @@ export default async function DisciplinePage({
         updatedAt: session.updatedAt.toISOString(),
       }))}
       disciplineSessionStates={disciplineSessionStates.map((session) => ({
+        attendanceSessionType: session.attendanceSessionType,
         sessionDate: dateValue(session.sessionDate),
         title: session.title,
         isCompleted: session.isCompleted,
         updatedAt: session.updatedAt.toISOString(),
       }))}
-      users={activeUsers.map((activeUser) => ({
-        id: activeUser.id,
-        name: activeUser.name,
-        email: activeUser.email,
-        phone: activeUser.phone,
-        joinedDate: dateValue(activeUser.createdAt),
+      users={rosterUsers.map((rosterUser) => ({
+        id: rosterUser.id,
+        name: rosterUser.name,
+        email: rosterUser.email,
+        phone: rosterUser.phone,
+        joinedDate: dateValue(rosterUser.createdAt),
+        includeInAttendance: rosterUser.includeInAttendance ?? rosterUser.status === "active",
+        includeInDiscipline: rosterUser.includeInDiscipline ?? rosterUser.status === "active",
+        allowPermissionRequests: rosterUser.allowPermissionRequests ?? rosterUser.status === "active",
       }))}
       permissions={permissionList.map((permission) => ({
         id: permission.id,

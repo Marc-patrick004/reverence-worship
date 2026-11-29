@@ -230,11 +230,15 @@ async function writeAttendanceSession(formData: FormData, complete: boolean) {
   const sessionDate = dateOnly(sessionDateValue);
   const requestedAttendanceUserIds = [...new Set(records.map((record) => Number(record.userId)))];
   const attendanceUsers = await prisma.user.findMany({
-    where: { id: { in: requestedAttendanceUserIds }, ...excludeSuperAdminUserWhere() },
+    where: {
+      id: { in: requestedAttendanceUserIds },
+      ...excludeSuperAdminUserWhere(),
+      OR: [{ includeInAttendance: true }, { includeInAttendance: null, status: "active" }, { attendanceRecords: { some: { sessionDate, sessionType } } }],
+    },
     select: { id: true, createdAt: true },
   });
   if (attendanceUsers.length !== requestedAttendanceUserIds.length) {
-    return { ok: false, message: "Attendance can include normal member accounts only. Super Admin is a protected system account." };
+    return { ok: false, message: "Some selected members are excluded from attendance. Refresh the roster and try again." };
   }
   const ineligibleUserIds = attendanceUsers
     .filter((attendanceUser) => kigaliDateKey(attendanceUser.createdAt) > sessionDateValue)
@@ -242,41 +246,16 @@ async function writeAttendanceSession(formData: FormData, complete: boolean) {
   if (ineligibleUserIds.length > 0) {
     return { ok: false, message: "Attendance can only include users who joined on or before the session date." };
   }
-  const existingSession = await prisma.attendanceSession.findUnique({
-    where: {
-      sessionDate_sessionType: {
-        sessionDate,
-        sessionType,
-      },
-    },
-    select: { isCompleted: true },
-  });
-
-  if (!existingSession) {
-    const sessionOnDate = await prisma.attendanceSession.findFirst({
-      where: { sessionDate },
-      select: { sessionType: true },
-    });
-    if (sessionOnDate) {
-      return { ok: false, message: `Only one attendance session is allowed per day. Reopen "${sessionOnDate.sessionType}" for this date.` };
-    }
-  }
-
-  if (existingSession?.isCompleted && !complete) {
-    return { ok: false, message: "This session is completed and cannot be edited." };
-  }
-
   try {
     await prisma.$transaction(async (tx) => {
-      if (!existingSession) {
-        // Advisory locks return PostgreSQL `void`, which Prisma's query-result
-        // deserializer cannot read. Execute the statement without requesting rows.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`attendance:${sessionDateValue}`}))`;
-        const sessionOnDate = await tx.attendanceSession.findFirst({
-          where: { sessionDate },
-          select: { sessionType: true },
-        });
-        if (sessionOnDate) throw new Error(`ATTENDANCE_SESSION_EXISTS:${sessionOnDate.sessionType}`);
+      // Serialize writes to the same session while allowing separate sessions on the same day.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${JSON.stringify(["attendance", sessionDateValue, sessionType])}))`;
+      const existingSession = await tx.attendanceSession.findUnique({
+        where: { sessionDate_sessionType: { sessionDate, sessionType } },
+        select: { isCompleted: true },
+      });
+      if (existingSession?.isCompleted && !complete) {
+        throw new Error("ATTENDANCE_SESSION_COMPLETED");
       }
 
       await tx.attendanceSession.upsert({
@@ -345,9 +324,8 @@ async function writeAttendanceSession(formData: FormData, complete: boolean) {
       });
     });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith("ATTENDANCE_SESSION_EXISTS:")) {
-      const existingName = error.message.slice("ATTENDANCE_SESSION_EXISTS:".length);
-      return { ok: false, message: `Only one attendance session is allowed per day. Reopen "${existingName}" for this date.` };
+    if (error instanceof Error && error.message === "ATTENDANCE_SESSION_COMPLETED") {
+      return { ok: false, message: "This session is completed and cannot be edited." };
     }
     console.error("Attendance session save failed", error);
     return {
@@ -423,7 +401,7 @@ export async function importAttendanceCsv(formData: FormData) {
   let users: Array<{ id: number; email: string; createdAt: Date }>;
   try {
     users = await prisma.user.findMany({
-      where: excludeSuperAdminUserWhere(),
+      where: { ...excludeSuperAdminUserWhere(), OR: [{ includeInAttendance: true }, { includeInAttendance: null, status: "active" }] },
       select: { id: true, email: true, createdAt: true },
     });
   } catch (error) {
@@ -505,32 +483,11 @@ export async function importAttendanceCsv(formData: FormData) {
     grouped.set(key, [...(grouped.get(key) ?? []), record]);
   }
 
-  const dates = [...new Set([...parsedRecords.values()].map((record) => record.sessionDate))];
-  let existingSessions: Array<{ sessionDate: Date; sessionType: string }>;
-  try {
-    existingSessions = await prisma.attendanceSession.findMany({
-      where: { sessionDate: { in: dates.map(dateOnly) } },
-      select: { sessionDate: true, sessionType: true },
-    });
-  } catch (error) {
-    return { ok: false, message: attendanceImportDatabaseFailure(error) };
-  }
-  const blockedGroups = new Set<string>();
-  for (const [key, records] of grouped) {
-    const first = records[0];
-    const conflict = existingSessions.find((session) => session.sessionDate.toISOString().slice(0, 10) === first.sessionDate && session.sessionType.toLowerCase() !== first.sessionType.toLowerCase());
-    if (conflict) {
-      blockedGroups.add(key);
-      failures.push(`${first.sessionDate}: already has session “${conflict.sessionType}”`);
-    }
-  }
-
   let sessionsImported = 0;
   let recordsImported = 0;
   try {
     await prisma.$transaction(async (tx) => {
-      for (const [key, records] of grouped) {
-        if (blockedGroups.has(key)) continue;
+      for (const records of grouped.values()) {
         const first = records[0];
         const sessionDate = dateOnly(first.sessionDate);
         await tx.attendanceSession.upsert({
@@ -651,7 +608,7 @@ export async function importPermissionRequestsCsv(formData: FormData) {
   if (sourceRows.length > 10_000) return { ok: false, message: "Import no more than 10,000 permission rows at once." };
 
   const users = await prisma.user.findMany({
-    where: excludeSuperAdminUserWhere(),
+    where: { ...excludeSuperAdminUserWhere(), OR: [{ allowPermissionRequests: true }, { allowPermissionRequests: null, status: "active" }] },
     select: { id: true, email: true },
   });
   const usersByEmail = new Map(users.map((user) => [user.email.trim().toLowerCase(), user]));
@@ -792,6 +749,11 @@ export async function savePermissionRequest(formData: FormData) {
     return { ok: false, message: "User, dates, and reason are required." };
   }
 
+  const eligibleMember = await prisma.user.findFirst({
+    where: { id: userId, ...excludeSuperAdminUserWhere(), OR: [{ allowPermissionRequests: true }, { allowPermissionRequests: null, status: "active" }] },
+    select: { id: true },
+  });
+
   const data = {
     userId,
     type,
@@ -804,14 +766,16 @@ export async function savePermissionRequest(formData: FormData) {
   if (Number.isFinite(id) && id > 0) {
     const existing = await prisma.permissionRequest.findFirst({
       where: { id, ...(canManageRequests ? {} : { userId: user.id, status: "pending" }) },
-      select: { id: true },
+      select: { userId: true },
     });
     if (!existing) return { ok: false, message: "You can only edit your own pending request." };
+    if (existing.userId !== userId && !eligibleMember) return { ok: false, message: "This member is excluded from permission requests." };
     request = await prisma.permissionRequest.update({
       where: { id },
       data,
     });
   } else {
+    if (!eligibleMember) return { ok: false, message: "This member is excluded from permission requests." };
     request = await prisma.permissionRequest.create({
       data: {
         ...data,
@@ -940,10 +904,11 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
   const user = await requirePermission("discipline", "record-discipline");
   const sessionDateValue = readString(formData, "sessionDate");
   const title = readString(formData, "title");
+  const attendanceSessionType = readString(formData, "attendanceSessionType");
   const records = readDisciplineRecords(formData);
 
-  if (!sessionDateValue || !title) {
-    return { ok: false, message: "Session date and title are required." };
+  if (!sessionDateValue || !title || !attendanceSessionType) {
+    return { ok: false, message: "Session date, title, and attendance session are required." };
   }
 
   const createdAt = dateOnly(sessionDateValue);
@@ -955,7 +920,7 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
         title,
       },
     },
-    select: { isCompleted: true },
+    select: { isCompleted: true, attendanceSessionType: true },
   });
 
   if (existingSession?.isCompleted) {
@@ -963,13 +928,12 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
   }
 
   const attendanceSession = await prisma.attendanceSession.findFirst({
-    where: { sessionDate: createdAt, isCompleted: true },
-    orderBy: { updatedAt: "desc" },
+    where: { sessionDate: createdAt, sessionType: attendanceSessionType, isCompleted: true },
     select: { sessionType: true },
   });
 
   if (!attendanceSession) {
-    return { ok: false, message: "Complete the Attendance session for this date before recording Discipline." };
+    return { ok: false, message: "Select a completed attendance session for this date." };
   }
 
   const presentAttendance = await prisma.attendanceRecord.findMany({
@@ -977,13 +941,21 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
       sessionDate: createdAt,
       sessionType: attendanceSession.sessionType,
       status: { in: ["present", "late"], mode: "insensitive" },
+      user: {
+        ...excludeSuperAdminUserWhere(),
+        OR: [
+          { includeInDiscipline: true },
+          { includeInDiscipline: null, status: "active" },
+          { disciplineRecords: { some: { title, createdAt: { gte: dayStart, lt: dayEnd } } } },
+        ],
+      },
     },
     select: { userId: true },
   });
   const presentUserIds = new Set(presentAttendance.map((record) => record.userId));
 
   if (presentUserIds.size === 0) {
-    return { ok: false, message: "No members are marked Present in Attendance for this date." };
+    return { ok: false, message: "No eligible members are marked present in the selected attendance session." };
   }
 
   if (records.length === 0) {
@@ -991,11 +963,12 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
   }
 
   if (records.some((record) => !presentUserIds.has(Number(record.userId)))) {
-    return { ok: false, message: "Discipline records can only include members marked Present on this date. Refresh and try again." };
+    return { ok: false, message: "Discipline records can only include eligible members marked present in the selected attendance session. Refresh and try again." };
   }
 
   try {
     await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${JSON.stringify(["discipline", sessionDateValue, title])}))`;
       const currentSession = await tx.disciplineSession.findUnique({
         where: {
           sessionDate_title: {
@@ -1003,11 +976,15 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
             title,
           },
         },
-        select: { isCompleted: true },
+        select: { isCompleted: true, attendanceSessionType: true },
       });
 
       if (currentSession?.isCompleted) {
         throw new Error("DISCIPLINE_SESSION_COMPLETED");
+      }
+
+      if (currentSession?.attendanceSessionType && currentSession.attendanceSessionType !== attendanceSessionType) {
+        throw new Error("DISCIPLINE_ATTENDANCE_MISMATCH");
       }
 
       await tx.disciplineSession.upsert({
@@ -1018,11 +995,13 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
           },
         },
         update: {
+          attendanceSessionType,
           isCompleted: complete,
           completedAt: complete ? new Date() : null,
           completedBy: complete ? user.id : null,
         },
         create: {
+          attendanceSessionType,
           sessionDate: createdAt,
           title,
           isCompleted: complete,
@@ -1058,6 +1037,9 @@ async function writeDisciplineSession(formData: FormData, complete: boolean) {
       });
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "DISCIPLINE_ATTENDANCE_MISMATCH") {
+      return { ok: false, message: "That discipline title is already linked to a different attendance session. Use a different title." };
+    }
     if (error instanceof Error && error.message === "DISCIPLINE_SESSION_COMPLETED") {
       return { ok: false, message: "This discipline session is completed and cannot be edited." };
     }

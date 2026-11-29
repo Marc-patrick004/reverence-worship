@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { BarChart3, BookOpen, CalendarCheck, ClipboardList, MailOpen, UserRoundCheck } from "lucide-react";
+import { BarChart3, BookOpen, CalendarCheck, ClipboardList, MailOpen, Settings, UserRoundCheck } from "lucide-react";
 import { MobileTabScroller } from "@/components/mobile-tab-scroller";
 
 const disciplineTabs = [
@@ -10,6 +10,7 @@ const disciplineTabs = [
   { id: "permission", label: "Permission Requests", mobileLabel: "Requests", icon: MailOpen },
   { id: "discipline-records", label: "Discipline Records", mobileLabel: "Records", icon: BookOpen },
   { id: "action-plans", label: "Action Plans", mobileLabel: "Plans", icon: ClipboardList },
+  { id: "settings", label: "Settings", mobileLabel: "Settings", icon: Settings },
 ] as const;
 
 const probationTab = {
