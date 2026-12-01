@@ -7,7 +7,7 @@ const globalForPrisma = globalThis as unknown as {
   prismaSchemaVersion?: string;
 };
 
-const PRISMA_SCHEMA_VERSION = "2026-11-29-discipline-attendance-v13";
+const PRISMA_SCHEMA_VERSION = "2026-12-01-community-guests-v19";
 
 function databaseUrl() {
   // The application should use the pooled URL. DIRECT_URL is reserved for
@@ -56,6 +56,12 @@ const canReusePrisma =
   "sponsorPayment" in existingPrisma &&
   "announcement" in existingPrisma &&
   "announcementUserRead" in existingPrisma &&
+  "communityPost" in existingPrisma &&
+  "communityComment" in existingPrisma &&
+  "communityReaction" in existingPrisma &&
+  "communityAttachment" in existingPrisma &&
+  "communityMembership" in existingPrisma &&
+  "communityGuestRequest" in existingPrisma &&
   "systemSetting" in existingPrisma &&
   "activityLog" in existingPrisma &&
   "notification" in existingPrisma &&

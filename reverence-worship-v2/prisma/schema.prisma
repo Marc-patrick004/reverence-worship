@@ -137,6 +137,11 @@ model User {
   createdAnnouncements        Announcement[]             @relation("CreatedAnnouncements")
   publishedAnnouncements      Announcement[]             @relation("PublishedAnnouncements")
   announcementReads           AnnouncementUserRead[]
+  communityPosts              CommunityPost[]
+  communityComments           CommunityComment[]
+  communityReactions          CommunityReaction[]
+  communityMembership         CommunityMembership?
+  reviewedCommunityGuests     CommunityGuestRequest[]
   notifications               Notification[]
   emailDeliveries             EmailDelivery[]
   passwordResetTokens         PasswordResetToken[]
@@ -153,6 +158,95 @@ model User {
   @@index([membershipType])
   @@index([isSinger])
   @@map("users")
+}
+
+enum CommunityGuestStatus {
+  pending
+  approved
+  rejected
+}
+
+model CommunityGuestRequest {
+  id           Int                  @id @default(autoincrement())
+  name         String
+  email        String               @unique
+  phone        String
+  details      String
+  status       CommunityGuestStatus @default(pending)
+  createdAt    DateTime             @default(now()) @map("created_at")
+  reviewedAt   DateTime?            @map("reviewed_at")
+  reviewedById Int?                 @map("reviewed_by_id")
+  reviewedBy   User?                @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, id])
+  @@map("community_guest_requests")
+}
+
+enum CommunityAccess {
+  muted
+  removed
+}
+
+model CommunityMembership {
+  userId Int             @id @map("user_id")
+  access CommunityAccess
+  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("community_memberships")
+}
+
+model CommunityPost {
+  id        Int                 @id @default(autoincrement())
+  body      String
+  authorId  Int?                @map("author_id")
+  createdAt DateTime            @default(now()) @map("created_at")
+  editedAt  DateTime?           @map("edited_at")
+  deletedAt DateTime?           @map("deleted_at")
+  replyToId Int?                @map("reply_to_id")
+  author    User?               @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  replyTo   CommunityPost?      @relation("CommunityQuotedReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies   CommunityPost[]     @relation("CommunityQuotedReplies")
+  comments  CommunityComment[]
+  reactions CommunityReaction[]
+  attachment CommunityAttachment?
+
+  @@index([replyToId])
+  @@map("community_posts")
+}
+
+model CommunityAttachment {
+  postId    Int           @id @map("post_id")
+  name      String
+  imageType String?       @map("image_type")
+  content   Bytes
+  post      CommunityPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@map("community_attachments")
+}
+
+model CommunityComment {
+  id        Int           @id @default(autoincrement())
+  body      String
+  postId    Int           @map("post_id")
+  authorId  Int?          @map("author_id")
+  createdAt DateTime      @default(now()) @map("created_at")
+  post      CommunityPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author    User?         @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([postId, id])
+  @@map("community_comments")
+}
+
+model CommunityReaction {
+  postId Int                   @map("post_id")
+  userId Int                   @map("user_id")
+  kind   String
+  post   CommunityPost         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user   User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([postId, userId])
+  @@index([userId])
+  @@map("community_reactions")
 }
 
 model PasswordResetToken {

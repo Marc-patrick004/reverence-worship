@@ -30,6 +30,7 @@
     "@vercel/blob": "^2.6.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^17.2.3",
+    "emoji-picker-react": "^5.1.4",
     "jose": "^5.10.0",
     "jsonwebtoken": "^9.0.3",
     "jszip": "^3.10.1",

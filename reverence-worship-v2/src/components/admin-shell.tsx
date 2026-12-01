@@ -22,6 +22,7 @@ import {
   LogOut,
   Menu,
   Megaphone,
+  MessageCircle,
   MailOpen,
   Music,
   Settings,
@@ -68,6 +69,7 @@ type NavItem = {
   icon: LucideIcon;
   active?: boolean;
   memberOnly?: boolean;
+  availableToAll?: boolean;
 };
 
 const navGroups: Array<{ label: string; items: NavItem[] }> = [
@@ -82,6 +84,7 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
       { label: "Forms", href: "/admin/forms", page: "intercession", anyFeatures: ["submit-forms", "create-forms", "manage-forms", "edit-forms", "view-submissions", "view-results", "view-reports", "export-reports"], icon: FileText },
       { label: "Playlists & Songs", href: "/admin/music?tab=playlist", page: "music-ministry", feature: "view-playlists", icon: ListMusic },
       { label: "Announcements", href: "/admin/announcements", page: "announcements", feature: "view", icon: Megaphone },
+      { label: "Community Chat", href: "/admin/community", page: "community", icon: MessageCircle, availableToAll: true },
       { label: "Permission Request", href: "/admin/discipline?tab=permission", page: "discipline", feature: "view-own-permission-requests", icon: MailOpen },
       { label: "Parent Dashboard", href: "/admin/parent", page: "parent", feature: "view", icon: UserCheck },
       { label: "User Management", href: "/admin/users", page: "users", icon: Users },
@@ -113,6 +116,7 @@ function hasPagePermission(permissions: string[], page: string) {
 }
 
 function hasNavPermission(permissions: string[], item: NavItem) {
+  if (item.availableToAll) return true;
   if (item.anyFeatures) {
     return permissions.includes("*") || item.anyFeatures.some((feature) => permissions.includes(`${item.page}.${feature}`));
   }
@@ -184,7 +188,9 @@ export function AdminShell({
   const canViewAnnouncementsPage = hasPagePermission(user.permissions, "announcements");
   const currentUrl = `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ""}`;
   const currentPageTitle =
-    pathname.startsWith("/admin/probation")
+    pathname === "/admin/users/guests"
+      ? "Guest Management"
+      : pathname.startsWith("/admin/probation")
       ? "Discipline DPT"
       : visibleNavGroups
       .flatMap((group) => group.items)

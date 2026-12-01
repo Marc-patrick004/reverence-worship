@@ -468,6 +468,7 @@ export async function notifyJoinRequestAdmins(title: string, message: string) {
     type: "join_request",
     title,
     message,
+    link: "/admin/users/guests",
     sendEmail: false,
     sendInApp: true,
     includeConfiguredRecipients: true,

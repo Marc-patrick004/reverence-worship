@@ -4,6 +4,8 @@ import { withDatabaseRetry } from "@/lib/database-retry";
 import { prisma } from "@/lib/prisma";
 import { excludeSuperAdminUserWhere } from "@/lib/system-account-rules";
 import { parseMembershipTypeFilters } from "@/lib/membership-types";
+import { canManageGuests } from "./guests/access";
+import { ManagementNav } from "./management-nav";
 
 type UsersPageProps = {
   searchParams: Promise<{
@@ -44,7 +46,7 @@ type UserStatsRow = {
 };
 
 export default async function UsersPage({ searchParams }: UsersPageProps) {
-  await requirePageAccess("users");
+  const user = await requirePageAccess("users");
 
   const params = await searchParams;
   const search = params.search?.trim();
@@ -130,46 +132,52 @@ export default async function UsersPage({ searchParams }: UsersPageProps) {
     ]),
   );
   const stats = statsRows[0] ?? { total: 0, active: 0, inactive: 0, pending: 0, permanent: 0, male: 0, female: 0 };
+  const showManagementNav = canManageGuests(user);
 
   return (
-    <UserManagementClient
-      roles={roles}
-      stats={stats}
-      users={users.map((user) => ({
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        gender: user.gender,
-        dateOfBirth: user.dateOfBirth ? user.dateOfBirth.toISOString().slice(0, 10) : "",
-        province: user.province,
-        district: user.district,
-        sector: user.sector,
-        cell: user.cell,
-        village: user.village,
-        maritalStatus: user.maritalStatus,
-        membershipType: user.membershipType,
-        occupation: user.occupation,
-        highestEducationLevel: user.highestEducationLevel,
-        educationFieldOfStudy: user.educationFieldOfStudy,
-        additionalQualifications: user.educationQualifications.map(({ name, fieldOfStudy, institution, status, completionYear }) => ({
-          name,
-          fieldOfStudy,
-          institution,
-          status: status === "studying" || status === "planned" ? status : "completed",
-          completionYear,
-        })),
-        skills: user.skills,
-        status: user.status,
-        createdAt: formatDate(user.createdAt),
-        createdAtValue: user.createdAt.toISOString(),
-        inProbation: user.probations.length > 0,
-        roles: user.roles.map(({ role }) => ({
-          id: role.id,
-          name: role.name,
-          displayName: role.displayName,
-        })),
-      }))}
-    />
+    <div className={showManagementNav ? "grid gap-3 lg:grid-cols-[8rem_minmax(0,1fr)]" : undefined}>
+      {showManagementNav && <ManagementNav />}
+      <div className={showManagementNav ? "min-w-0 [&>*]:max-w-none lg:[&>*]:px-0" : undefined}>
+        <UserManagementClient
+          roles={roles}
+          stats={stats}
+          users={users.map((user) => ({
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            phone: user.phone,
+            gender: user.gender,
+            dateOfBirth: user.dateOfBirth ? user.dateOfBirth.toISOString().slice(0, 10) : "",
+            province: user.province,
+            district: user.district,
+            sector: user.sector,
+            cell: user.cell,
+            village: user.village,
+            maritalStatus: user.maritalStatus,
+            membershipType: user.membershipType,
+            occupation: user.occupation,
+            highestEducationLevel: user.highestEducationLevel,
+            educationFieldOfStudy: user.educationFieldOfStudy,
+            additionalQualifications: user.educationQualifications.map(({ name, fieldOfStudy, institution, status, completionYear }) => ({
+              name,
+              fieldOfStudy,
+              institution,
+              status: status === "studying" || status === "planned" ? status : "completed",
+              completionYear,
+            })),
+            skills: user.skills,
+            status: user.status,
+            createdAt: formatDate(user.createdAt),
+            createdAtValue: user.createdAt.toISOString(),
+            inProbation: user.probations.length > 0,
+            roles: user.roles.map(({ role }) => ({
+              id: role.id,
+              name: role.name,
+              displayName: role.displayName,
+            })),
+          }))}
+        />
+      </div>
+    </div>
   );
 }
