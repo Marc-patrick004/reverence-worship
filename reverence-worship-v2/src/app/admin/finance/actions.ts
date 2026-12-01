@@ -884,7 +884,49 @@ export async function voidExpense(id: number, reason: string) {
 }
 
 export async function deleteExpense(id: number) {
-  return voidExpense(id, "Voided by an authorized finance user");
+  const user = await requirePermission("finance", "delete-expenses");
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, message: "Expense not found." };
+  
+  const expense = await prisma.expense.findUnique({
+    where: { id },
+    select: { id: true, status: true, amount: true, description: true, createdBy: true }
+  });
+  
+  if (!expense) return { ok: false, message: "Expense was not found." };
+  if (expense.status === "voided") return { ok: false, message: "Cannot delete an expense that has already been voided." };
+  
+  // Only allow deletion of pending or void_pending expenses (not approved/voided)
+  if (expense.status !== "pending" && expense.status !== "void_pending") {
+    return { ok: false, message: "Only pending expenses can be deleted. Approved expenses must be voided instead." };
+  }
+  
+  // Delete the expense record completely
+  await prisma.expense.delete({ where: { id } });
+  
+  // Log the deletion
+  await logFinance(user.id, "finance.expense.deleted", { 
+    expenseId: id, 
+    amount: expense.amount.toString(),
+    description: expense.description,
+    createdBy: expense.createdBy
+  });
+  
+  // Notify the creator if the expense was deleted
+  if (expense.createdBy) {
+    await notifyUsers({
+      userIds: [expense.createdBy],
+      type: "expense",
+      title: "Expense deleted",
+      message: `Expense #${id} for RWF ${Number(expense.amount).toLocaleString()} has been permanently deleted. The funds have been recovered.`,
+      link: "/admin/finance",
+      sourceType: "expense",
+      sourceId: id,
+      dedupeKey: `expense:${id}:deleted`
+    });
+  }
+  
+  revalidatePath("/admin/finance");
+  return { ok: true, message: "Expense deleted successfully. The funds have been recovered and are now available." };
 }
 
 export async function setTransactionReconciliation(sourceType: string, sourceId: number, reconciled: boolean, reference?: string) {
