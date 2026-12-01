@@ -2257,6 +2257,7 @@ function FinanceExpensesTab({
 
   const filteredExpenses = useMemo(() => {
     return dateRangeExpenses
+      .filter((expense) => expense.status !== "voided")
       .filter((expense) => statusFilter === "all" || expense.status === statusFilter)
       .filter((expense) => approverFilter === "all" || expense.approverId1 === Number(approverFilter) || expense.approverId2 === Number(approverFilter))
       .sort((a, b) => b.dateRaw.localeCompare(a.dateRaw) || b.id - a.id);
@@ -2334,30 +2335,19 @@ function FinanceExpensesTab({
   }
 
   async function deleteRow(expense: Expense) {
-    const isApproved = expense.status === "approved";
-    const title = isApproved ? "Void Expense" : "Delete Expense";
-    const message = isApproved 
-      ? "The original approver must approve this void request. The money remains deducted until then." 
-      : "This will permanently delete the expense record. The funds will be recovered immediately and become available.";
-    const inputLabel = isApproved ? "Reason for voiding" : "Reason for deletion";
-    const inputPlaceholder = isApproved ? "Explain why this expense is being voided" : "Explain why this expense is being deleted";
-    const confirmLabel = isApproved ? "Request Void" : "Delete Expense";
-    
-    const reason = await prompt({ 
-      title, 
-      message, 
-      inputLabel, 
-      inputPlaceholder, 
-      confirmLabel, 
-      tone: "danger", 
-      required: true 
+    const reason = await prompt({
+      title: "Delete Expense",
+      message: "This will delete the expense. The funds will be recovered immediately and become available.",
+      inputLabel: "Reason for deletion",
+      inputPlaceholder: "Explain why this expense is being deleted",
+      confirmLabel: "Delete Expense",
+      tone: "danger",
+      required: true
     });
     if (!reason) return;
-    
+
     startTransition(async () => {
-      const response = isApproved 
-        ? await voidExpense(expense.id, reason)
-        : await deleteExpense(expense.id);
+      const response = await deleteExpense(expense.id, reason);
       setResult(response);
       if (response.ok) router.refresh();
     });
@@ -2485,7 +2475,7 @@ function FinanceExpensesTab({
                       {(expense.status === "pending" || expense.status === "void_pending") && expense.approverId1 === currentUserId ? (
                         <ExpenseActionButton label={expense.status === "void_pending" ? "Reject Void" : "Reject"} icon={X} tone="red" onClick={() => rejectRow(expense)} />
                       ) : null}
-                      {permissions.deleteExpenses && expense.status !== "voided" && expense.status !== "void_pending" ? <ExpenseActionButton label={expense.status === "approved" ? "Void" : "Delete"} icon={Trash2} tone="red" onClick={() => deleteRow(expense)} /> : null}
+                      {permissions.deleteExpenses && expense.status !== "voided" && expense.status !== "void_pending" ? <ExpenseActionButton label="Delete" icon={Trash2} tone="red" onClick={() => deleteRow(expense)} /> : null}
                     </div>
                   </td>
                 </tr>
@@ -2531,7 +2521,7 @@ function FinanceExpensesTab({
                   {(expense.status === "pending" || expense.status === "void_pending") && expense.approverId1 === currentUserId ? (
                     <ExpenseActionButton label={expense.status === "void_pending" ? "Reject Void" : "Reject"} icon={X} tone="red" onClick={() => rejectRow(expense)} />
                   ) : null}
-                  {permissions.deleteExpenses && expense.status !== "voided" && expense.status !== "void_pending" ? <ExpenseActionButton label={expense.status === "approved" ? "Void" : "Delete"} icon={Trash2} tone="red" onClick={() => deleteRow(expense)} /> : null}
+                  {permissions.deleteExpenses && expense.status !== "voided" && expense.status !== "void_pending" ? <ExpenseActionButton label="Delete" icon={Trash2} tone="red" onClick={() => deleteRow(expense)} /> : null}
                 </div>
               </div>
             );
