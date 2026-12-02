@@ -23,7 +23,8 @@ test("contribution term targets follow the saved percentages", () => {
   assert.equal(calculateContributionTermTarget(2000, 33.34), 666.8);
 });
 
-test("contribution rates preserve amounts above 100 percent", () => {
+test("contribution rates round to one decimal place and preserve amounts above 100 percent", () => {
+  assert.equal(calculateContributionRate(120_000, 8_777_000), 1.4);
   assert.equal(calculateContributionRate(60000, 60000), 100);
   assert.equal(calculateContributionRate(80000, 60000), 133.3);
   assert.equal(calculateContributionRate(100, 0), 0);
@@ -61,6 +62,16 @@ test("pending expenses reserve funds while rejected and voided expenses do not",
 
 test("balance never becomes negative", () => {
   assert.equal(calculateAvailableBalance({ memberIncome: 100, giftIncome: 0, sponsorIncome: 0, expenses: [{ amount: 150, status: "approved" }] }), 0);
+});
+
+test("opening balance increases available funds without changing income", () => {
+  assert.equal(calculateAvailableBalance({
+    memberIncome: 500,
+    giftIncome: 100,
+    sponsorIncome: 100,
+    openingBalance: 300,
+    expenses: [{ amount: 250, status: "approved" }, { amount: 100, status: "pending" }],
+  }), 650);
 });
 
 test("only the selected approver can approve a pending expense", () => {

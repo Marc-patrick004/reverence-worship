@@ -7,7 +7,7 @@ const globalForPrisma = globalThis as unknown as {
   prismaSchemaVersion?: string;
 };
 
-const PRISMA_SCHEMA_VERSION = "2026-12-01-community-guests-v19";
+const PRISMA_SCHEMA_VERSION = "2026-12-02-finance-opening-balance-v20";
 
 function databaseUrl() {
   // The application should use the pooled URL. DIRECT_URL is reserved for

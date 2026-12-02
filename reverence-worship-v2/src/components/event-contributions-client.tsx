@@ -48,7 +48,7 @@ type EventPermissions = { manageContributions: boolean; managePayments: boolean;
 type EventSortField = "title" | "startDate" | "raised" | "participation" | "status";
 type SortDirection = "asc" | "desc";
 
-export function EventContributionsClient({ events, users, permissions, onShowAnnual }: { events: FinanceContributionEvent[]; users: EventUser[]; permissions: EventPermissions; onShowAnnual: () => void }) {
+export function EventContributionsClient({ events, users, permissions, onShowAnnual, openingBalanceAction }: { events: FinanceContributionEvent[]; users: EventUser[]; permissions: EventPermissions; onShowAnnual: () => void; openingBalanceAction?: ReactNode }) {
   const router = useRouter();
   const { confirm } = useAppDialog();
   const [search, setSearch] = useState("");
@@ -153,9 +153,12 @@ export function EventContributionsClient({ events, users, permissions, onShowAnn
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="inline-flex w-fit rounded-lg bg-gray-100 p-1">
-          <button type="button" onClick={onShowAnnual} className="rounded-md px-3 py-1.5 text-sm font-semibold text-gray-600 transition hover:text-gray-900">Annual Contributions</button>
-          <button type="button" className="rounded-md bg-white px-3 py-1.5 text-sm font-semibold text-blue-600 shadow-sm">Other Contributions</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex w-fit rounded-lg bg-gray-100 p-1">
+            <button type="button" onClick={onShowAnnual} className="rounded-md px-3 py-1.5 text-sm font-semibold text-gray-600 transition hover:text-gray-900">Annual Contributions</button>
+            <button type="button" className="rounded-md bg-white px-3 py-1.5 text-sm font-semibold text-blue-600 shadow-sm">Other Contributions</button>
+          </div>
+          {openingBalanceAction}
         </div>
         <div className="flex flex-wrap items-end justify-end gap-2">
           <label className="min-w-52 flex-1 sm:flex-none">

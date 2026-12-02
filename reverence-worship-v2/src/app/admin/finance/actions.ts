@@ -117,6 +117,45 @@ export async function saveFinanceTermSettings(formData: FormData) {
   return { ok: true, message: `Settings for ${currentYear} saved successfully.` };
 }
 
+export async function saveFinanceOpeningBalance(formData: FormData) {
+  const user = await requirePermission("finance", "manage-settings");
+  const currentYear = Number(readString(formData, "current_year"));
+  const amountValue = readString(formData, "opening_balance");
+
+  if (!Number.isInteger(currentYear) || currentYear < 2000 || currentYear > 2100) {
+    return { ok: false, message: "Please select a valid year." };
+  }
+
+  if (!/^\d+(?:\.\d{1,2})?$/.test(amountValue)) {
+    return { ok: false, message: "Opening balance must be a non-negative amount with up to two decimal places." };
+  }
+
+  const openingBalance = Number(amountValue);
+  if (!Number.isFinite(openingBalance) || openingBalance > 9999999999999.99) {
+    return { ok: false, message: "Opening balance is too large." };
+  }
+
+  const existing = await prisma.financeTermSetting.findFirst({
+    where: { currentYear },
+    select: { id: true },
+  });
+
+  if (existing) {
+    await prisma.financeTermSetting.update({
+      where: { id: existing.id },
+      data: { openingBalance },
+    });
+  } else {
+    await prisma.financeTermSetting.create({
+      data: { currentYear, openingBalance },
+    });
+  }
+
+  revalidatePath("/admin/finance");
+  await logFinance(user.id, "finance.opening_balance.saved", { year: currentYear, amount: openingBalance });
+  return { ok: true, message: `Opening balance for ${currentYear} saved successfully.` };
+}
+
 export async function saveAnnualContribution(formData: FormData) {
   const user = await requirePermission("finance", "manage-contributions");
   const userId = Number(readString(formData, "user_id"));
@@ -730,7 +769,7 @@ export async function saveExpense(formData: FormData) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
       const result = await prisma.$transaction(async (tx) => {
-        const [memberIncome, giftIncome, sponsorIncome, existingExpenses] = await Promise.all([
+        const [memberIncome, giftIncome, sponsorIncome, existingExpenses, financeSetting] = await Promise.all([
           tx.payment.aggregate({
             where: { year, status: { not: "voided" } },
             _sum: { amount: true },
@@ -742,12 +781,14 @@ export async function saveExpense(formData: FormData) {
             _sum: { amount: true },
           }),
           tx.expense.findMany({ where: { status: { in: ["pending", "approved", "void_pending"] } }, select: { amount: true, status: true } }),
+          tx.financeTermSetting.findFirst({ where: { currentYear: year }, select: { openingBalance: true } }),
         ]);
 
         const availableBalance = calculateAvailableBalance({
           memberIncome: Number(memberIncome._sum.amount ?? 0),
           giftIncome: Number(giftIncome._sum.receivedAmount ?? 0),
           sponsorIncome: Number(sponsorIncome._sum.amount ?? 0),
+          openingBalance: Number(financeSetting?.openingBalance ?? 0),
           expenses: existingExpenses.map((expense) => ({ amount: Number(expense.amount), status: expense.status })),
         });
         const validationError = validateExpenseRequest({ amount, availableBalance, recorderId: user.id, approverId: firstApprover });

@@ -348,6 +348,7 @@ export default async function FinancePage() {
             termNumbers,
             termPercentages: parsePercentageMap(setting.termPercentages, termNumbers),
             allowMemberCommitment: setting.allowMemberCommitment,
+            openingBalance: money(setting.openingBalance),
           };
         })}
     />

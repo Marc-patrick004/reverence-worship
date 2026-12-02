@@ -55,12 +55,13 @@ import {
   saveExpense,
   saveFinanceActionPlan,
   saveFinanceActionPlanTask,
+  saveFinanceOpeningBalance,
   saveFinanceTermSettings,
   saveSponsor,
   updateTermContributionTotal,
   updateFinancePayment,
 } from "@/app/admin/finance/actions";
-import { calculateContributionRate } from "@/lib/finance-rules";
+import { calculateAvailableBalance, calculateContributionRate } from "@/lib/finance-rules";
 
 type UserOption = {
   id: number;
@@ -218,6 +219,7 @@ type FinanceTermSetting = {
   termNumbers: number[];
   termPercentages: Record<string, number>;
   allowMemberCommitment: boolean;
+  openingBalance: number;
 };
 
 type FinanceNotice = {
@@ -307,6 +309,11 @@ export function FinanceClient({
   const [contributionView, setContributionView] = useState<"annual" | "events">("annual");
   const [startDate, setStartDate] = useState(period.from);
   const [endDate, setEndDate] = useState(period.to);
+  const [openingBalance, setOpeningBalance] = useState(
+    termSettings.find((setting) => setting.currentYear === year)?.openingBalance ?? 0,
+  );
+  const [openingBalanceModalOpen, setOpeningBalanceModalOpen] = useState(false);
+  const [balanceBreakdownOpen, setBalanceBreakdownOpen] = useState(false);
   const tabs = [
     { id: "overview", label: "Overview", mobileLabel: "Home", icon: BarChart3 },
     ...(permissions.manageSettings ? [{ id: "settings", label: "Settings", mobileLabel: "Settings", icon: Settings }] : []),
@@ -334,9 +341,18 @@ export function FinanceClient({
     const reservedExpenses = expenses.filter((item) => item.status === "pending" && inRange(item.dateRaw)).reduce((sum, item) => sum + item.amount, 0);
     const totalIncome = totalCollected + totalEventContributions + totalGifts + totalSponsorReceived;
     const committedIncomeReceived = totalCollected + totalSponsorReceived;
-    const accountBalance = Math.max(totalIncome - totalExpenses - reservedExpenses, 0);
+    const currentOpeningBalance = fromYear <= year && toYear >= year ? openingBalance : 0;
+    const accountBalance = calculateAvailableBalance({
+      memberIncome: totalCollected + totalEventContributions,
+      giftIncome: totalGifts,
+      sponsorIncome: totalSponsorReceived,
+      openingBalance: currentOpeningBalance,
+      expenses: expenses
+        .filter((item) => inRange(item.dateRaw))
+        .map((item) => ({ amount: item.amount, status: item.status })),
+    });
     const pendingAmount = Math.max(totalExpected - committedIncomeReceived, 0);
-    const collectionRate = totalExpected ? Math.round((committedIncomeReceived / totalExpected) * 100) : 0;
+    const collectionRate = calculateContributionRate(committedIncomeReceived, totalExpected);
     return {
       totalExpected,
       totalCollected,
@@ -345,12 +361,24 @@ export function FinanceClient({
       totalSponsorReceived,
       totalExpenses,
       totalIncome,
+      openingBalance: currentOpeningBalance,
       accountBalance,
       pendingAmount,
       collectionRate,
       reservedExpenses,
     };
-  }, [year, period, contributions, payments, contributionEvents, gifts, sponsors, expenses, startDate, endDate]);
+  }, [year, period, contributions, payments, contributionEvents, gifts, sponsors, expenses, startDate, endDate, openingBalance]);
+
+  const openingBalanceAction = permissions.manageSettings ? (
+    <button
+      type="button"
+      onClick={() => setOpeningBalanceModalOpen(true)}
+      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 transition hover:bg-blue-100"
+    >
+      <PlusCircle className="size-4" aria-hidden="true" />
+      Opening Balance
+    </button>
+  ) : null;
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 px-2 py-4 sm:px-4 sm:py-6">
@@ -405,17 +433,26 @@ export function FinanceClient({
         <div className="p-3 sm:p-4">
           {activeTab === "overview" ? (
             <div className="space-y-5">
-              <div className="flex flex-wrap justify-end gap-2">
-                <FieldLabel label="From"><input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="h-8 rounded-lg border border-gray-300 px-2 text-xs" /></FieldLabel>
-                <FieldLabel label="To"><input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="h-8 rounded-lg border border-gray-300 px-2 text-xs" /></FieldLabel>
-              </div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <FinanceStat label="Expected Amount" value={stats.totalExpected} tone="sky" icon={ChartPie} />
-                <FinanceStat label="Total Income" value={stats.totalIncome} tone="emerald" icon={HandCoins} />
-                <FinanceStat label="Total Expense" value={stats.totalExpenses} tone="rose" icon={Receipt} />
-                <FinanceStat label="Account Balance" value={stats.accountBalance} tone="indigo" icon={Calculator} />
-                <FinanceStat label="Pending Amount" value={stats.pendingAmount} tone="amber" icon={CreditCard} />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <FinanceStat label="Opening Balance" value={stats.openingBalance} tone="indigo" icon={Calculator} />
+                <FinanceStat label="Total Commitments" value={stats.totalExpected} tone="sky" icon={ChartPie} />
+                <FinanceStat label="Received Contributions" value={stats.totalIncome} tone="emerald" icon={HandCoins} />
+                <div className="grid grid-cols-2 items-end gap-2">
+                  <FieldLabel label="From"><input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="h-8 w-full min-w-0 rounded-lg border border-gray-300 px-2 text-xs" /></FieldLabel>
+                  <FieldLabel label="To"><input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} className="h-8 w-full min-w-0 rounded-lg border border-gray-300 px-2 text-xs" /></FieldLabel>
+                </div>
+                <FinanceStat label="Total Expenses" value={stats.totalExpenses} tone="rose" icon={Receipt} />
+                <FinanceStat label="Unpaid Commitments" value={stats.pendingAmount} tone="amber" icon={CreditCard} />
                 <FinanceStat label="Collection Rate" value={stats.collectionRate} tone="violet" icon={BarChart3} format="percentage" />
+                <button
+                  type="button"
+                  onClick={() => setBalanceBreakdownOpen(true)}
+                  aria-label="Show current balance breakdown"
+                  aria-haspopup="dialog"
+                  className="block w-full rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+                >
+                  <FinanceStat label="Current Balance" value={stats.accountBalance} tone="indigo" icon={Calculator} />
+                </button>
               </div>
 
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -425,7 +462,7 @@ export function FinanceClient({
                   ))}
                 </RecentList>
                 <RecentList title="Recent Expenses" empty="No expenses yet">
-                  {expenses.slice(0, 5).map((expense) => (
+                  {expenses.filter((expense) => expense.status !== "voided" && expense.status !== "deleted").slice(0, 5).map((expense) => (
                     <RecentRow key={expense.id} title={expense.category || "Expense"} subtitle={`${expense.date} • ${expenseStatusLabel(expense.status)}`} amount={expense.amount} danger />
                   ))}
                 </RecentList>
@@ -435,9 +472,12 @@ export function FinanceClient({
             <div className="space-y-4">
               {contributionView === "annual" ? (
                 <>
-                  <div className="inline-flex rounded-lg bg-gray-100 p-1">
-                    <button type="button" className="rounded-md bg-white px-3 py-1.5 text-sm font-semibold text-blue-600 shadow-sm">Annual Contributions</button>
-                    <button type="button" onClick={() => setContributionView("events")} className="rounded-md px-3 py-1.5 text-sm font-semibold text-gray-600 transition hover:text-gray-900">Other Contributions</button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-lg bg-gray-100 p-1">
+                      <button type="button" className="rounded-md bg-white px-3 py-1.5 text-sm font-semibold text-blue-600 shadow-sm">Annual Contributions</button>
+                      <button type="button" onClick={() => setContributionView("events")} className="rounded-md px-3 py-1.5 text-sm font-semibold text-gray-600 transition hover:text-gray-900">Other Contributions</button>
+                    </div>
+                    {openingBalanceAction}
                   </div>
                   <FinanceContributionsTab
                     currentYear={year}
@@ -458,6 +498,7 @@ export function FinanceClient({
                   events={contributionEvents}
                   users={users}
                   onShowAnnual={() => setContributionView("annual")}
+                  openingBalanceAction={openingBalanceAction}
                   permissions={{
                     manageContributions: permissions.manageContributions,
                     managePayments: permissions.managePayments,
@@ -496,6 +537,7 @@ export function FinanceClient({
             />
           ) : activeTab === "ledger" ? (
             <FinanceLedgerReportsTab
+              openingBalance={stats.openingBalance}
               payments={payments}
               contributionEvents={contributionEvents}
               gifts={gifts}
@@ -522,11 +564,30 @@ export function FinanceClient({
           )}
         </div>
       </div>
+      {openingBalanceModalOpen ? (
+        <FinanceOpeningBalanceModal
+          currentYear={year}
+          initialAmount={openingBalance}
+          onClose={() => setOpeningBalanceModalOpen(false)}
+          onSaved={setOpeningBalance}
+        />
+      ) : null}
+      {balanceBreakdownOpen ? (
+        <FinanceBalanceBreakdownModal
+          openingBalance={stats.openingBalance}
+          receivedContributions={stats.totalIncome}
+          totalExpenses={stats.totalExpenses}
+          pendingExpenses={stats.reservedExpenses}
+          currentBalance={stats.accountBalance}
+          onClose={() => setBalanceBreakdownOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }
 
-function FinanceLedgerReportsTab({ payments, contributionEvents, gifts, sponsors, expenses, permissions, startDate, endDate, onStartDateChange, onEndDateChange }: {
+function FinanceLedgerReportsTab({ payments, contributionEvents, gifts, sponsors, expenses, permissions, startDate, endDate, onStartDateChange, onEndDateChange, openingBalance }: {
+  openingBalance: number;
   payments: Payment[];
   contributionEvents: FinanceContributionEvent[];
   gifts: GiftItem[];
@@ -547,11 +608,13 @@ function FinanceLedgerReportsTab({ payments, contributionEvents, gifts, sponsors
       ...sponsors.flatMap((sponsor) => sponsor.payments.map((item) => ({ sourceType: "sponsor_payment", sourceId: item.id, date: item.paymentDateRaw, description: `Sponsor payment - ${sponsor.name}`, income: item.amount, expense: 0, status: "completed" }))),
       ...expenses.filter((item) => item.status === "approved" || item.status === "void_pending").map((item) => ({ sourceType: "expense", sourceId: item.id, date: item.dateRaw, description: item.description || "Expense", income: 0, expense: item.amount, status: item.status })),
     ].filter((item) => (!startDate || item.date >= startDate) && (!endDate || item.date <= endDate));
-    return rows.sort((a, b) => a.date.localeCompare(b.date) || a.sourceId - b.sourceId).reduce<Array<(typeof rows)[number] & { balance: number }>>((ledger, row) => {
-      const balance = (ledger.at(-1)?.balance ?? 0) + row.income - row.expense;
+    const sorted = rows.sort((a, b) => a.date.localeCompare(b.date) || a.sourceId - b.sourceId);
+    const openingRow = openingBalance > 0 ? [{ sourceType: "opening_balance", sourceId: 0, date: startDate, description: "Opening Balance", income: 0, expense: 0, status: "completed" }] : [];
+    return [...openingRow, ...sorted].reduce<Array<(typeof rows)[number] & { balance: number }>>((ledger, row) => {
+      const balance = (ledger.at(-1)?.balance ?? (row.sourceType === "opening_balance" ? openingBalance : 0)) + row.income - row.expense;
       return [...ledger, { ...row, balance }];
     }, []);
-  }, [payments, contributionEvents, gifts, sponsors, expenses, startDate, endDate]);
+  }, [payments, contributionEvents, gifts, sponsors, expenses, startDate, endDate, openingBalance]);
   const income = entries.reduce((sum, item) => sum + item.income, 0);
   const spent = entries.reduce((sum, item) => sum + item.expense, 0);
   const reserved = expenses.filter((item) => item.status === "pending" && (!startDate || item.dateRaw >= startDate) && (!endDate || item.dateRaw <= endDate)).reduce((sum, item) => sum + item.amount, 0);
@@ -586,9 +649,9 @@ function FinanceLedgerReportsTab({ payments, contributionEvents, gifts, sponsors
       <ExpenseStat label="Income" value={income} tone="green" icon={HandCoins} />
       <ExpenseStat label="Approved expense" value={spent} tone="blue" icon={Receipt} />
       <ExpenseStat label="Reserved pending" value={reserved} tone="yellow" icon={Hourglass} />
-      <ExpenseStat label="Closing balance" value={Math.max(income - spent, 0)} tone="green" icon={Calculator} />
+      <ExpenseStat label="Closing balance" value={Math.max(openingBalance + income - spent, 0)} tone="green" icon={Calculator} />
     </div>
-    {income - spent - reserved < income * 0.1 && income > 0 ? <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"><AlertTriangle className="size-4" />Available funds after pending approvals are below 10% of income.</div> : null}
+    {openingBalance + income - spent - reserved < (openingBalance + income) * 0.1 && income > 0 ? <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"><AlertTriangle className="size-4" />Available funds after pending approvals are below 10% of income.</div> : null}
     <div className="overflow-hidden rounded-lg border border-gray-200">
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200 text-sm"><thead className="bg-gray-50"><tr>{["Date", "Description", "Income", "Expense", "Balance"].map((label) => <th key={label} className="px-3 py-2 text-left text-xs uppercase text-gray-500">{label}</th>)}</tr></thead>
@@ -1145,6 +1208,123 @@ function actionPlanStatusBadge(status: string) {
 
 function FinanceNoticeBanner({ notice, onClose }: { notice: FinanceNotice; onClose: () => void }) {
   return <ActionNotice message={notice.message} tone={notice.ok ? "success" : "error"} onClose={onClose} />;
+}
+
+function FinanceOpeningBalanceModal({
+  currentYear,
+  initialAmount,
+  onClose,
+  onSaved,
+}: {
+  currentYear: number;
+  initialAmount: number;
+  onClose: () => void;
+  onSaved: (amount: number) => void;
+}) {
+  const [amount, setAmount] = useState(String(initialAmount));
+  const [result, setResult] = useState<FinanceNotice | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formData = new FormData();
+    formData.set("current_year", String(currentYear));
+    formData.set("opening_balance", amount);
+    setResult(null);
+    startTransition(async () => {
+      const response = await saveFinanceOpeningBalance(formData);
+      if (response.ok) {
+        onSaved(Number(amount));
+        onClose();
+        return;
+      }
+      setResult(response);
+    });
+  }
+
+  return (
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[130] flex items-center justify-center bg-black/50 p-4">
+      <form onSubmit={submit} className="w-full max-w-md overflow-hidden rounded-xl bg-white shadow-2xl" aria-labelledby="opening-balance-title">
+        <div className="border-b border-blue-100 bg-blue-50 px-5 py-4">
+          <h2 id="opening-balance-title" className="text-base font-bold text-gray-900">Opening Balance for {currentYear}</h2>
+          <p className="mt-1 text-sm text-gray-600">Enter the money left unspent from last year.</p>
+        </div>
+        <div className="space-y-3 px-5 py-4">
+          <label className="block space-y-1">
+            <span className="text-sm font-medium text-gray-700">Amount (RWF)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              pattern="[0-9]+([.][0-9]{1,2})?"
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+              className="h-10 w-full rounded-lg border border-gray-300 px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              required
+            />
+          </label>
+          {result ? <p className="text-sm text-red-600" role="alert">{result.message}</p> : null}
+        </div>
+        <div className="flex justify-end gap-2 border-t bg-gray-50 px-5 py-4">
+          <button type="button" onClick={onClose} disabled={pending} className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-gray-700 ring-1 ring-gray-200 hover:bg-gray-100 disabled:opacity-60">
+            Cancel
+          </button>
+          <button type="submit" disabled={pending} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
+            {pending ? "Saving..." : "Save Opening Balance"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function FinanceBalanceBreakdownModal({
+  openingBalance,
+  receivedContributions,
+  totalExpenses,
+  pendingExpenses,
+  currentBalance,
+  onClose,
+}: {
+  openingBalance: number;
+  receivedContributions: number;
+  totalExpenses: number;
+  pendingExpenses: number;
+  currentBalance: number;
+  onClose: () => void;
+}) {
+  const rows = [
+    { label: "Opening Balance", amount: openingBalance, deduction: false },
+    { label: "Received Contributions", amount: receivedContributions, deduction: false },
+    { label: "Total Expenses", amount: totalExpenses, deduction: true },
+    { label: "Pending Expenses (reserved)", amount: pendingExpenses, deduction: true },
+  ];
+
+  return (
+    <div role="dialog" aria-modal="true" aria-labelledby="balance-breakdown-title" className="fixed inset-0 z-[130] flex items-center justify-center bg-black/50 p-4">
+      <div className="w-full max-w-md overflow-hidden rounded-xl bg-white shadow-2xl">
+        <div className="border-b border-indigo-100 bg-indigo-50 px-5 py-4">
+          <h2 id="balance-breakdown-title" className="text-base font-bold text-gray-900">Current Balance Breakdown</h2>
+        </div>
+        <div className="space-y-3 px-5 py-4">
+          {rows.map((row) => (
+            <div key={row.label} className="flex items-center justify-between gap-4 text-sm">
+              <span className="text-gray-600">{row.label}</span>
+              <span className="shrink-0 font-semibold text-gray-800">{row.deduction ? "- " : "+ "}{formatCurrency(row.amount)}</span>
+            </div>
+          ))}
+          <div className="flex items-center justify-between gap-4 border-t border-gray-200 pt-3">
+            <span className="font-semibold text-gray-900">Current Balance</span>
+            <span className="shrink-0 font-bold text-indigo-700">{formatCurrency(currentBalance)}</span>
+          </div>
+        </div>
+        <div className="flex justify-end border-t bg-gray-50 px-5 py-4">
+          <button type="button" onClick={onClose} className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-gray-700 ring-1 ring-gray-200 hover:bg-gray-100">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function FinanceConfirmModal({

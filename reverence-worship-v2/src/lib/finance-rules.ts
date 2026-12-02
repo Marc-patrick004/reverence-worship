@@ -40,9 +40,10 @@ export function calculateAvailableBalance(input: {
   memberIncome: number;
   giftIncome: number;
   sponsorIncome: number;
+  openingBalance?: number;
   expenses: Array<{ amount: number; status?: string | null }>;
 }) {
-  const income = input.memberIncome + input.giftIncome + input.sponsorIncome;
+  const income = input.memberIncome + input.giftIncome + input.sponsorIncome + (input.openingBalance ?? 0);
   const reservedAndSpent = input.expenses
     .filter((expense) => ACTIVE_EXPENSE_STATUSES.has(expense.status ?? "pending"))
     .reduce((sum, expense) => sum + expense.amount, 0);

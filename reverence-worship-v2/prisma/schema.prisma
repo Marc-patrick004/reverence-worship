@@ -404,6 +404,7 @@ model FinanceTermSetting {
   termPercentages       String?  @default("[40,30,30]") @map("term_percentages")
   termNumbers           String?  @default("[1,2,3]") @map("term_numbers")
   allowMemberCommitment Boolean  @default(false) @map("allow_member_commitment")
+  openingBalance        Decimal  @default(0) @map("opening_balance") @db.Decimal(15, 2)
   createdAt             DateTime @default(now()) @map("created_at")
   updatedAt             DateTime @updatedAt @map("updated_at")
 
