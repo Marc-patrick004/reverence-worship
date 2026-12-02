@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Reverence Worship</string>
+    <string name="title_activity_main">Reverence Worship</string>
+    <string name="package_name">rw.reverenceworshipteam.app</string>
+    <string name="custom_url_scheme">rw.reverenceworshipteam.app</string>
+</resources>
