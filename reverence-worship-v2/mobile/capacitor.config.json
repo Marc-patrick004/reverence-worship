@@ -3,7 +3,7 @@
   "appName": "Reverence Worship",
   "webDir": "www",
   "server": {
-    "url": "https://www.reverenceworshipteam.rw",
+    "url": "https://www.reverenceworshipteam.rw/m",
     "cleartext": false,
     "allowNavigation": ["www.reverenceworshipteam.rw", "reverenceworshipteam.rw"]
   },

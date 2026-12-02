@@ -26,7 +26,7 @@ function continueRequest(request: NextRequest) {
 
 export async function proxy(request: NextRequest) {
   const cookie = request.cookies.get(SESSION_COOKIE);
-  const protectedRoute = request.nextUrl.pathname.startsWith("/admin/") || request.nextUrl.pathname === "/admin";
+  const protectedRoute = ["/admin", "/m"].some((prefix) => request.nextUrl.pathname === prefix || request.nextUrl.pathname.startsWith(`${prefix}/`));
 
   if (!cookie?.value) {
     return protectedRoute ? loginRedirect(request) : continueRequest(request);
