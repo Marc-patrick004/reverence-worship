@@ -13,7 +13,7 @@ async function RegistrationLink() {
     <p className="mt-4 text-center text-[0.82rem] text-gray-500">
       Need an account?{" "}
       <Link href="/register" className="auth-link font-semibold">
-        Create one
+        Create one.
       </Link>
     </p>
   );
